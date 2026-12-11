@@ -1,61 +1,61 @@
 # Hospital Agent Workbench
 
-Production-grade **hospital multi-agent workbench**: triage / appointment / insurance / drug safety, with 5-layer guardrails, LangGraph Supervisor, FastAPI, and LangSmith.
+生产级**医院多 Agent 工作台**：分诊 / 预约 / 保险 / 药品安全，带 5 层安全护栏、LangGraph Supervisor、FastAPI 与 LangSmith 可观测，并附带 Next.js 前端工作台。
 
-> Built from the 7-day Hospital Agent Workbench course. Not a demo.
+> 基于「医院 Agent 工作台 · 7 天实战课程」完整落地，不是 demo。
 
-## Architecture
+## 架构
 
 ```
-User / Frontend / HIS
-        |
+浏览器 (Next.js frontend/)
+        ↓  /backend → rewrite
    FastAPI  /api/v1/chat
-        |
-  Input guardrails
-        |
+        ↓
+  ① 输入护栏
+        ↓
  LangGraph Supervisor
-   ├── Triage Agent
-   ├── Appointment Agent
-   ├── Insurance Agent
-   └── Drug Safety Agent
-        |
-  Output audit + HITL
-        |
-   LangSmith Tracing
+   ├── 分诊 / 预约 / 保险 / 药品
+        ↓
+  ② 输出审计 + HITL 医生审批
 ```
 
-## Quick start
+## 后端快速开始
 
 ```bash
 git clone https://github.com/hevenwus/hospital-agent-workbench.git
 cd hospital-agent-workbench
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # set DEEPSEEK_API_KEY
+cp .env.example .env   # 填 DEEPSEEK_API_KEY
 uvicorn app.main:app --reload --port 8000
 ```
 
 - Docs: http://localhost:8000/docs
 - Health: http://localhost:8000/api/v1/health
 
+## 前端工作台
+
 ```bash
-curl -X POST http://localhost:8000/api/v1/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"message":"我头痛两天了，能吃阿司匹林吗？想挂神经内科"}'
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev
 ```
 
-## Layout
+打开 http://localhost:3000
 
-- `app/agents/` — LLM, tools, RAG, guardrails, supervisor graph
-- `app/api/` — FastAPI routes (`/chat`, `/hitl/decide`, `/sessions`, `/health`)
-- `knowledge/` — medical knowledge JSON
-- `eval/` — evaluation script
-- `Dockerfile` + `docker-compose.yml`
+功能：多会话聊天 · Agent 路径 · 风险徽章 · HITL 审批 · 后端探活。  
+开发期 `/backend/*` 由 Next rewrite 代理到 FastAPI。
 
-## Safety
+## 目录
 
-This system does **not** replace licensed physicians. Do not use for real diagnosis or prescriptions without proper compliance, audit logging, and clinical oversight.
+```
+app/           FastAPI + LangGraph agents
+frontend/      Next.js 15 + TS + Tailwind 工作台
+eval/          评估脚本
+knowledge/     医疗知识 JSON
+```
 
-## License
+## 安全声明
 
-MIT
+本系统仅供参考，不构成诊疗建议。危急情况请立即就医。

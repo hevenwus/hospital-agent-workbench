@@ -63,7 +63,7 @@ tmp/
 eval/last_eval_report.json
 eval/reports/
 
-# Docker (optional local overrides)
+# Docker
 docker-compose.override.yml
 
 # Jupyter
@@ -71,3 +71,14 @@ docker-compose.override.yml
 
 # OS
 Desktop.ini
+
+# Node / Next.js frontend
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+frontend/.turbo/
+frontend/.env.local
+frontend/.env*.local
+*.tsbuildinfo
