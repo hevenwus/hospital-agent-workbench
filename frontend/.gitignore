@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+dist/
+.turbo/
+.env.local
+.env*.local
+npm-debug.log*
+yarn-error.log*
+*.tsbuildinfo
