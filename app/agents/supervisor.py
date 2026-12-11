@@ -7,10 +7,10 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from app.agents.checkpointer import get_checkpointer
 from app.agents.guardrails import input_guardrail, output_audit, should_escalate_to_hitl
 from app.agents.llm import get_llm
 from app.agents.tools import (
@@ -182,8 +182,8 @@ def build_hospital_graph():
     workflow.add_edge("insurance", "supervisor")
     workflow.add_edge("drug", "supervisor")
     workflow.add_edge("final", END)
-    memory = MemorySaver()
-    return workflow.compile(checkpointer=memory)
+    checkpointer = get_checkpointer()
+    return workflow.compile(checkpointer=checkpointer)
 
 
 _graph = None
