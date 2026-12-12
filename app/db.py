@@ -1,1 +1,132 @@
-"""PostgreSQL connection pool and business tables (HITL / knowledge).\n\nDev: Windows local PostgreSQL 18 + pgvector, no Docker.\n"""\nfrom __future__ import annotations\n\nimport logging\nfrom contextlib import contextmanager\nfrom typing import Any, Generator\n\nfrom app.config import get_settings\n\nlogger = logging.getLogger("hospital-agent.db")\n\n_pool = None\n_pool_failed = False\n\nSCHEMA_SQL = """\nCREATE EXTENSION IF NOT EXISTS vector;\n\nCREATE TABLE IF NOT EXISTS hitl_pending (\n    token       TEXT PRIMARY KEY,\n    session_id  TEXT NOT NULL,\n    message     TEXT NOT NULL,\n    draft_reply TEXT NOT NULL,\n    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n    resolved_at TIMESTAMPTZ,\n    status      TEXT NOT NULL DEFAULT 'pending',\n    doctor_id   TEXT,\n    note        TEXT\n);\n\nCREATE INDEX IF NOT EXISTS idx_hitl_pending_status ON hitl_pending (status);\n\nCREATE TABLE IF NOT EXISTS medical_docs (\n    id          TEXT PRIMARY KEY,\n    content     TEXT NOT NULL,\n    category    TEXT,\n    keywords    TEXT[] DEFAULT '{}',\n    embedding   vector(1536),\n    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE INDEX IF NOT EXISTS idx_medical_docs_category ON medical_docs (category);\n"""\n\n\ndef _conninfo() -> str | None:\n    s = get_settings()\n    if not s.postgres_ready:\n        return None\n    return s.database_url.strip()\n\n\ndef get_pool():\n    global _pool, _pool_failed\n    if _pool_failed:\n        return None\n    if _pool is not None:\n        return _pool\n\n    conninfo = _conninfo()\n    if not conninfo:\n        _pool_failed = True\n        logger.warning("DATABASE_URL not set; DB features disabled")\n        return None\n\n    try:\n        from psycopg.rows import dict_row\n        from psycopg_pool import ConnectionPool\n\n        _pool = ConnectionPool(\n            conninfo=conninfo,\n            min_size=1,\n            max_size=10,\n            kwargs={\n                "autocommit": True,\n                "row_factory": dict_row,\n                "prepare_threshold": 0,\n            },\n            open=True,\n        )\n        logger.info("PostgreSQL connection pool ready")\n        return _pool\n    except Exception as e:\n        _pool_failed = True\n        logger.exception("Failed to create pool: %s", e)\n        return None\n\n\n@contextmanager\ndef db_conn() -> Generator[Any, None, None]:\n    pool = get_pool()\n    if pool is None:\n        raise RuntimeError("PostgreSQL unavailable")\n    with pool.connection() as conn:\n        yield conn\n\n\ndef init_schema() -> bool:\n    pool = get_pool()\n    if pool is None:\n        return False\n    try:\n        with pool.connection() as conn:\n            conn.execute(SCHEMA_SQL)\n        logger.info("Schema ready (hitl_pending, medical_docs)")\n        return True\n    except Exception as e:\n        logger.exception("init_schema failed: %s", e)\n        return False\n\n\ndef ping() -> dict[str, Any]:\n    info: dict[str, Any] = {"configured": bool(_conninfo()), "ok": False}\n    try:\n        with db_conn() as conn:\n            row = conn.execute("SELECT version() AS v").fetchone()\n            info["ok"] = True\n            info["version"] = (row or {}).get("v", "")[:80]\n            try:\n                conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")\n                info["pgvector"] = True\n            except Exception:\n                info["pgvector"] = False\n    except Exception as e:\n        info["error"] = str(e)\n    return info\n
+"""PostgreSQL 连接与业务表（HITL / 知识库元数据）。
+
+开发环境：Windows 本机 PostgreSQL 18 + pgvector，不用 Docker。
+"""
+from __future__ import annotations
+
+import logging
+from contextlib import contextmanager
+from typing import Any, Generator
+
+from app.config import get_settings
+
+logger = logging.getLogger("hospital-agent.db")
+
+_pool = None
+_pool_failed = False
+
+SCHEMA_SQL = """
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS hitl_pending (
+    token       TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    draft_reply TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ,
+    status      TEXT NOT NULL DEFAULT 'pending',
+    doctor_id   TEXT,
+    note        TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_hitl_pending_status ON hitl_pending (status);
+
+CREATE TABLE IF NOT EXISTS medical_docs (
+    id          TEXT PRIMARY KEY,
+    content     TEXT NOT NULL,
+    category    TEXT,
+    keywords    TEXT[] DEFAULT '{}',
+    embedding   vector(1536),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_medical_docs_category ON medical_docs (category);
+"""
+
+
+def _conninfo() -> str | None:
+    s = get_settings()
+    if not s.postgres_ready:
+        return None
+    return s.database_url.strip()
+
+
+def get_pool():
+    """进程级 ConnectionPool；失败则返回 None（调用方回退内存）。"""
+    global _pool, _pool_failed
+    if _pool_failed:
+        return None
+    if _pool is not None:
+        return _pool
+
+    conninfo = _conninfo()
+    if not conninfo:
+        _pool_failed = True
+        logger.warning("DATABASE_URL 未配置，数据库功能关闭")
+        return None
+
+    try:
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+
+        _pool = ConnectionPool(
+            conninfo=conninfo,
+            min_size=1,
+            max_size=10,
+            kwargs={
+                "autocommit": True,
+                "row_factory": dict_row,
+                "prepare_threshold": 0,
+            },
+            open=True,
+        )
+        logger.info("PostgreSQL connection pool ready")
+        return _pool
+    except Exception as e:
+        _pool_failed = True
+        logger.exception("无法创建 PostgreSQL 连接池: %s", e)
+        return None
+
+
+@contextmanager
+def db_conn() -> Generator[Any, None, None]:
+    pool = get_pool()
+    if pool is None:
+        raise RuntimeError("PostgreSQL 不可用")
+    with pool.connection() as conn:
+        yield conn
+
+
+def init_schema() -> bool:
+    """创建业务表与 vector 扩展。成功 True，不可用 False。"""
+    pool = get_pool()
+    if pool is None:
+        return False
+    try:
+        with pool.connection() as conn:
+            conn.execute(SCHEMA_SQL)
+        logger.info("业务表 schema 已就绪 (hitl_pending, medical_docs)")
+        return True
+    except Exception as e:
+        logger.exception("init_schema 失败: %s", e)
+        return False
+
+
+def ping() -> dict[str, Any]:
+    """健康检查用。"""
+    info: dict[str, Any] = {"configured": bool(_conninfo()), "ok": False}
+    try:
+        with db_conn() as conn:
+            row = conn.execute("SELECT version() AS v").fetchone()
+            info["ok"] = True
+            info["version"] = (row or {}).get("v", "")[:80]
+            try:
+                conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+                info["pgvector"] = True
+            except Exception:
+                info["pgvector"] = False
+    except Exception as e:
+        info["error"] = str(e)
+    return info
