@@ -1,1 +1,112 @@
-"""Seed knowledge/medical_docs.json into PostgreSQL medical_docs.\n\n  python scripts/seed_knowledge.py\n  python scripts/seed_knowledge.py --reembed\n"""\nfrom __future__ import annotations\n\nimport argparse\nimport json\nimport sys\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\nsys.path.insert(0, str(ROOT))\n\nfrom dotenv import load_dotenv\n\nload_dotenv(ROOT / ".env")\n\nDOCS_PATH = ROOT / "knowledge" / "medical_docs.json"\n\n\ndef main() -> int:\n    parser = argparse.ArgumentParser()\n    parser.add_argument("--reembed", action="store_true")\n    args = parser.parse_args()\n\n    from app.config import get_settings\n    from app.db import db_conn, init_schema\n\n    settings = get_settings()\n    if not settings.postgres_ready:\n        print("ERROR: DATABASE_URL not set")\n        return 1\n\n    init_schema()\n    docs = json.loads(DOCS_PATH.read_text(encoding="utf-8"))\n    print(f"loading {len(docs)} docs")\n\n    emb = None\n    try:\n        from app.agents.embeddings import get_embeddings\n\n        emb = get_embeddings()\n    except Exception as e:\n        print("embedding unavailable:", e)\n\n    with db_conn() as conn:\n        for doc in docs:\n            doc_id = doc["id"]\n            content = doc["content"]\n            category = doc.get("category")\n            keywords = doc.get("keywords") or []\n            embedding = None\n            if emb is not None:\n                existing = conn.execute(\n                    "SELECT embedding IS NOT NULL AS has_emb FROM medical_docs WHERE id = %s",\n                    (doc_id,),\n                ).fetchone()\n                need = args.reembed or not (existing and existing.get("has_emb"))\n                if need:\n                    print(f"  embed {doc_id} ...")\n                    vec = emb.embed_query(content)\n                    embedding = "[" + ",".join(str(float(x)) for x in vec) + "]"\n\n            if embedding is not None:\n                conn.execute(\n                    """\n                    INSERT INTO medical_docs (id, content, category, keywords, embedding, updated_at)\n                    VALUES (%s, %s, %s, %s, %s::vector, NOW())\n                    ON CONFLICT (id) DO UPDATE SET\n                        content = EXCLUDED.content,\n                        category = EXCLUDED.category,\n                        keywords = EXCLUDED.keywords,\n                        embedding = EXCLUDED.embedding,\n                        updated_at = NOW()\n                    """,\n                    (doc_id, content, category, keywords, embedding),\n                )\n            else:\n                conn.execute(\n                    """\n                    INSERT INTO medical_docs (id, content, category, keywords, updated_at)\n                    VALUES (%s, %s, %s, %s, NOW())\n                    ON CONFLICT (id) DO UPDATE SET\n                        content = EXCLUDED.content,\n                        category = EXCLUDED.category,\n                        keywords = EXCLUDED.keywords,\n                        updated_at = NOW()\n                    """,\n                    (doc_id, content, category, keywords),\n                )\n            print(f"  upsert {doc_id}")\n\n    print("OK")\n    if emb is None:\n        print("Tip: configure EMBEDDING_API_KEY then --reembed for vectors")\n    return 0\n\n\nif __name__ == "__main__":\n    raise SystemExit(main())\n
+"""将 knowledge/medical_docs.json 写入 PostgreSQL medical_docs。
+
+若配置了 EMBEDDING_API_KEY，会写入 embedding 列以启用向量检索；
+否则仅写入文本 + keywords（ILIKE / 关键词检索仍可用）。
+
+用法：
+  python scripts/seed_knowledge.py
+  python scripts/seed_knowledge.py --reembed
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from dotenv import load_dotenv
+
+load_dotenv(ROOT / ".env")
+
+DOCS_PATH = ROOT / "knowledge" / "medical_docs.json"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--reembed",
+        action="store_true",
+        help="即使已有 embedding 也重新计算",
+    )
+    args = parser.parse_args()
+
+    from app.config import get_settings
+    from app.db import db_conn, init_schema
+
+    settings = get_settings()
+    if not settings.postgres_ready:
+        print("ERROR: DATABASE_URL 未配置")
+        return 1
+
+    init_schema()
+
+    docs = json.loads(DOCS_PATH.read_text(encoding="utf-8"))
+    print(f"加载 {len(docs)} 条知识 → medical_docs")
+
+    emb = None
+    try:
+        from app.agents.embeddings import get_embeddings
+
+        emb = get_embeddings()
+    except Exception as e:
+        print("embedding 不可用:", e)
+
+    with db_conn() as conn:
+        for doc in docs:
+            doc_id = doc["id"]
+            content = doc["content"]
+            category = doc.get("category")
+            keywords = doc.get("keywords") or []
+
+            embedding = None
+            if emb is not None:
+                existing = conn.execute(
+                    "SELECT embedding IS NOT NULL AS has_emb FROM medical_docs WHERE id = %s",
+                    (doc_id,),
+                ).fetchone()
+                need = args.reembed or not (existing and existing.get("has_emb"))
+                if need:
+                    print(f"  embed {doc_id} ...")
+                    vec = emb.embed_query(content)
+                    embedding = "[" + ",".join(str(float(x)) for x in vec) + "]"
+
+            if embedding is not None:
+                conn.execute(
+                    """
+                    INSERT INTO medical_docs (id, content, category, keywords, embedding, updated_at)
+                    VALUES (%s, %s, %s, %s, %s::vector, NOW())
+                    ON CONFLICT (id) DO UPDATE SET
+                        content = EXCLUDED.content,
+                        category = EXCLUDED.category,
+                        keywords = EXCLUDED.keywords,
+                        embedding = EXCLUDED.embedding,
+                        updated_at = NOW()
+                    """,
+                    (doc_id, content, category, keywords, embedding),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO medical_docs (id, content, category, keywords, updated_at)
+                    VALUES (%s, %s, %s, %s, NOW())
+                    ON CONFLICT (id) DO UPDATE SET
+                        content = EXCLUDED.content,
+                        category = EXCLUDED.category,
+                        keywords = EXCLUDED.keywords,
+                        updated_at = NOW()
+                    """,
+                    (doc_id, content, category, keywords),
+                )
+            print(f"  upsert {doc_id}")
+
+    print("OK — 知识库已写入")
+    if emb is None:
+        print("提示: 未配置 embedding，仅文本检索。配置 EMBEDDING_API_KEY 后加 --reembed 可补向量。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
