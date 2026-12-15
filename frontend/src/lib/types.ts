@@ -9,6 +9,8 @@ export type AgentType =
 
 export type RiskLevel = "low" | "medium" | "high" | "critical";
 
+export type HitlStatus = "pending" | "approved" | "rejected" | "expired";
+
 export interface ToolCallInfo {
   name: string;
   args: Record<string, unknown>;
@@ -60,6 +62,34 @@ export interface SessionHistory {
   created_at?: string | null;
 }
 
+/** GET /api/v1/sessions 单项（服务端字段，命名加 Api 前缀以区别于 UI 态 SessionSummary） */
+export interface ApiSessionSummary {
+  session_id: string;
+  title: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface SessionList {
+  items: ApiSessionSummary[];
+  total: number;
+}
+
+export interface PendingHITLItem {
+  hitl_token: string;
+  session_id: string;
+  message_preview: string;
+  draft_preview: string;
+  risk_level: RiskLevel;
+  created_at: string;
+  status: HitlStatus;
+}
+
+export interface PendingHITLList {
+  items: PendingHITLItem[];
+  total: number;
+}
+
 export type Role = "user" | "assistant" | "system";
 
 export interface ChatMessage {
@@ -72,12 +102,16 @@ export interface ChatMessage {
   latency_ms?: number | null;
   requires_hitl?: boolean;
   hitl_token?: string | null;
-  hitl_status?: "pending" | "approved" | "rejected" | "expired";
+  hitl_status?: HitlStatus;
+  hitl_doctor_id?: string;
+  hitl_resolved_at?: number;
   created_at: number;
 }
 
+/** UI 态会话摘要 */
 export interface SessionSummary {
   id: string;
   title: string;
   updated_at: number;
+  message_count?: number;
 }

@@ -8,6 +8,7 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from app.agents.zh_terms import normalize_query, score_text
 from app.config import get_settings
 
 logger = logging.getLogger("hospital-agent.rag")
@@ -28,18 +29,9 @@ class KeywordKnowledgeStore:
             self._docs = json.load(f)
 
     def search(self, query: str, top_k: int = 3) -> list[Document]:
-        query_lower = query.lower()
         scored: list[tuple[float, dict]] = []
         for doc in self._docs:
-            score = 0.0
-            content = doc.get("content", "")
-            keywords = doc.get("keywords", [])
-            for kw in keywords:
-                if kw.lower() in query_lower:
-                    score += 2.0
-            for token in query_lower.split():
-                if token and token in content.lower():
-                    score += 0.5
+            score = score_text(query, doc.get("keywords"), doc.get("content", ""))
             if score > 0:
                 scored.append((score, doc))
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -101,34 +93,29 @@ class PgvectorKnowledgeStore:
             logger.debug("pgvector search skip: %s", e)
 
         try:
+            normalized = normalize_query(query)
+            tokens = [t for t in dict.fromkeys(normalized.lower().split()) if len(t) >= 2][:10]
+            if not tokens:
+                tokens = [normalized.lower()]
+            patterns = [f"%{t}%" for t in tokens]
             with db_conn() as conn:
                 rows = conn.execute(
                     """
                     SELECT id, content, category, keywords
                     FROM medical_docs
-                    WHERE content ILIKE %s
-                       OR category ILIKE %s
+                    WHERE content ILIKE ANY(%s)
+                       OR category ILIKE ANY(%s)
                        OR EXISTS (
-                            SELECT 1 FROM unnest(keywords) kw WHERE kw ILIKE %s
+                            SELECT 1 FROM unnest(keywords) kw WHERE kw ILIKE ANY(%s)
                        )
                     LIMIT %s
                     """,
-                    (f"%{query}%", f"%{query}%", f"%{query}%", top_k * 3),
+                    (patterns, patterns, patterns, top_k * 3),
                 ).fetchall()
-            q = query.lower()
             ranked: list[tuple[float, dict]] = []
             for row in rows or []:
-                score = 0.0
-                content = (row.get("content") or "").lower()
-                for kw in row.get("keywords") or []:
-                    if str(kw).lower() in q:
-                        score += 2.0
-                for token in q.split():
-                    if token and token in content:
-                        score += 0.5
-                if score == 0 and row:
-                    score = 0.1
-                ranked.append((score, row))
+                score = score_text(query, row.get("keywords"), row.get("content") or "")
+                ranked.append((max(score, 0.1), row))
             ranked.sort(key=lambda x: x[0], reverse=True)
             for score, row in ranked[:top_k]:
                 docs.append(
