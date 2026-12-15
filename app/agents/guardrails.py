@@ -52,7 +52,19 @@ _RESTRICTED_TOOLS = {"write_prescription", "order_lab", "discharge_patient"}
 
 
 def tool_permission_check(tool_name: str, risk_level: RiskLevel) -> bool:
+    """L2 工具权限。失败闭合：未登记工具一律拒绝。"""
+    if not tool_name:
+        return False
     if tool_name in _RESTRICTED_TOOLS:
+        return False
+    try:
+        from app.agents.tools import ALL_TOOLS
+
+        known = {t.name for t in ALL_TOOLS}
+    except Exception:
+        # 无法确认工具登记状态时按最严处理
+        return False
+    if tool_name not in known:
         return False
     if risk_level in (RiskLevel.HIGH, RiskLevel.CRITICAL):
         return tool_name not in _RESTRICTED_TOOLS

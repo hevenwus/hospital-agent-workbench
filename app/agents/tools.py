@@ -1,21 +1,37 @@
 """Medical tools. Swap mocks for real HIS / drug DB in production."""
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from langchain_core.tools import tool
 
 from app.agents.rag import get_knowledge_store
 
-_MOCK_SLOTS = {
-    "神经内科": ["2026-12-11 09:00", "2026-12-11 14:30", "2026-12-12 10:00"],
-    "心内科": ["2026-12-11 08:30", "2026-12-11 15:00"],
-    "急诊": ["随时可挂号"],
-    "普通内科": ["2026-12-11 09:30", "2026-12-11 11:00", "2026-12-12 09:00"],
+# 相对日期生成（G-09）：号源永远是"今天之后"的未来日期，避免演示时全部过期。
+_SLOT_TEMPLATE = {
+    "神经内科": [(1, "09:00"), (1, "14:30"), (2, "10:00")],
+    "心内科": [(1, "08:30"), (1, "15:00"), (2, "09:30")],
+    "急诊": [],
+    "普通内科": [(1, "09:30"), (1, "11:00"), (2, "09:00")],
 }
+
+_ALWAYS_OPEN = {"急诊": "随时可挂号（24 小时急诊）"}
+
+
+def _slot_dates(department: str) -> list[str]:
+    if department in _ALWAYS_OPEN:
+        return [_ALWAYS_OPEN[department]]
+    return [
+        f"{(date.today() + timedelta(days=days)).isoformat()} {hhmm}"
+        for days, hhmm in _SLOT_TEMPLATE.get(department, [])
+    ]
+
 
 _MOCK_DRUG_INTERACTIONS = {
     frozenset(["阿司匹林", "华法林"]): "高风险：联用显著增加出血风险，禁止常规联用。",
     frozenset(["布洛芬", "阿司匹林"]): "中风险：可能削弱阿司匹林心血管保护作用，建议间隔服用。",
     frozenset(["二甲双胍", "造影剂"]): "高风险：造影前后需停用二甲双胍，防止乳酸酸中毒。",
+    frozenset(["aspirin", "warfarin"]): "高风险：阿司匹林与华法林联用显著增加出血风险，禁止常规联用。",
 }
 
 
@@ -43,12 +59,12 @@ def search_symptom_guide(symptoms: str) -> str:
 def query_appointment_slots(department: str, preferred_date: str | None = None) -> str:
     """查询指定科室的可预约号源。"""
     dept = department.strip()
-    slots = _MOCK_SLOTS.get(dept)
+    slots = _slot_dates(dept)
     if not slots:
-        for k, v in _MOCK_SLOTS.items():
-            if dept in k or k in dept:
-                slots = v
+        for k in _SLOT_TEMPLATE:
+            if dept and (dept in k or k in dept):
                 dept = k
+                slots = _slot_dates(k)
                 break
     if not slots:
         return f"未找到「{department}」的号源信息，请确认科室名称或转人工。"

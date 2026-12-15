@@ -32,18 +32,27 @@ CREATE TABLE IF NOT EXISTS hitl_pending (
 
 CREATE INDEX IF NOT EXISTS idx_hitl_pending_status ON hitl_pending (status);
 
+CREATE INDEX IF NOT EXISTS idx_hitl_pending_status_created
+    ON hitl_pending (status, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS medical_docs (
     id          TEXT PRIMARY KEY,
     content     TEXT NOT NULL,
     category    TEXT,
     keywords    TEXT[] DEFAULT '{}',
-    embedding   vector(1536),
+    embedding   vector({dim}),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_medical_docs_category ON medical_docs (category);
 """
+
+
+def schema_sql() -> str:
+    """业务表 DDL。向量维度来自配置（PGVECTOR_DIM），保证与 embedding 维度一致。"""
+    dim = int(get_settings().pgvector_dim or 1536)
+    return SCHEMA_SQL.replace("{dim}", str(dim))
 
 
 def _conninfo() -> str | None:
@@ -106,7 +115,7 @@ def init_schema() -> bool:
         return False
     try:
         with pool.connection() as conn:
-            conn.execute(SCHEMA_SQL)
+            conn.execute(schema_sql())
         logger.info("业务表 schema 已就绪 (hitl_pending, medical_docs)")
         return True
     except Exception as e:
