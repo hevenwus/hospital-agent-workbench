@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     hitl_enabled: bool = Field(True, alias="HITL_ENABLED")
     hitl_auto_approve: bool = Field(False, alias="HITL_AUTO_APPROVE")
 
+    cors_allow_origins: str = Field("", alias="CORS_ALLOW_ORIGINS")
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
@@ -51,6 +53,20 @@ class Settings(BaseSettings):
     @property
     def postgres_ready(self) -> bool:
         return bool(self.database_url and self.database_url.strip())
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """显式白名单（逗号分隔）；未配置时开发态回退通配、生产态回退空。"""
+        raw = (self.cors_allow_origins or "").strip()
+        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        if origins:
+            return origins
+        return [] if self.is_production else ["*"]
+
+    @property
+    def hitl_auto_approve_active(self) -> bool:
+        """自动批准仅允许在非生产环境生效。"""
+        return self.hitl_auto_approve and not self.is_production
 
 
 @lru_cache
